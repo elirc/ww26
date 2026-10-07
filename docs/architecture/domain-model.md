@@ -45,3 +45,16 @@ erDiagram
 - `LockScope.activeLeaseId` points at the current pessimistic holder only. The active scope row is updated in `src/repositories/lockScopeRepository.ts` - `assignActiveHolder()`.
 - Optimistic coordination does not store its winner on the scope row as the active holder. Instead, `src/services/lockCoordinatorService.ts` - `acquireLock()` checks `LockScope.version`, increments it, and records the winning `LockLease`.
 - Audit history is append-only through `src/repositories/lockLeaseRepository.ts` - `createAuditEvent()`, even when a request fails to acquire a lock. That is why failed acquisitions still create `LockLease` rows with `status: "FAILED"`.
+
+## Lease and holder states as implemented
+
+| Transition | Where | Holder effect |
+|---|---|---|
+| none → ACTIVE (pessimistic) | `acquireLock` 260-300 | `assignActiveHolder` |
+| none → ACTIVE (optimistic) | `acquireLock` 223-257 | **none**. The scope version is incremented instead |
+| none → FAILED | rejected acquire, 110-120 and 177-187 | none |
+| ACTIVE → ACTIVE (renew) | `renewLock` 336-347 | holder expiry refreshed if the scope names the lease |
+| ACTIVE → RELEASED | `releaseLock` 387-391 | cleared if pessimistic and the scope still names the lease |
+| ACTIVE → EXPIRED | `expireStaleLocks` 430-435 | cleared if the scope still names the lease |
+
+One more path changes the holder without touching the lease: when a pessimistic acquire finds an **expired** holder, it clears the holder (`lockCoordinatorService.ts:159-165`). The old lease row stays `ACTIVE` until the sweeper marks it `EXPIRED`. The `LockScope ||--o| LockLease : active_pessimistic_holder` edge in the diagram above is therefore a pointer that can briefly disagree with the lease rows.

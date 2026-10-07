@@ -2,7 +2,7 @@
 
 ## Session flow
 
-Session resolution starts in `src/lib/auth/session.ts` - `getSessionFromRequest()`. That function reads `x-demo-user-id`, then the `demo-user-id` cookie, then falls back to `DEMO_SESSION_USER_ID`. The important security boundary is that the request only supplies a user id; the role comes from `src/data/demoUsers.ts`, not from client-provided JSON.
+Session resolution starts in `src/lib/auth/session.ts` - `getSessionFromRequest()`. That function reads `x-demo-user-id`, then the `demo-user-id` cookie, then falls back to the `DEMO_SESSION_USER_ID` environment variable and, if that is unset, to the literal `"user-admin"` (`src/lib/auth/session.ts:19-26`). So a request with no identity at all runs as an ADMIN by default. The important security boundary is that the request only supplies a user id; the role comes from `src/data/demoUsers.ts`, not from client-provided JSON.
 
 Routes that require authentication call `src/lib/auth/session.ts` - `requireSession()`. Examples:
 
@@ -44,3 +44,14 @@ Multi-tenancy is not included in this project because the core teaching goal is 
 - Extend `src/lib/auth/session.ts` so the session carries the active tenant.
 - Update `src/services/dashboardService.ts` and all repository queries in `src/repositories/**` to include `tenantId` filters.
 - Keep the tenant filter in repositories and services, not only in React components or request query strings.
+
+## Exact locations and gaps
+
+- `assertPermission` and the action-to-roles map: `src/lib/auth/permissions.ts:22-34`. `assertCanManageLease`: lines 40-46.
+- The ownership check runs **before** the transaction (`src/services/lockCoordinatorService.ts:311, 371`). That is safe because `ownerUserId` is never updated after a lease is created. Status and expiry are re-checked after `lockScopeRow` takes the row lock (323-334, 378-385).
+
+Gaps worth reviewing:
+
+1. **Anonymous ADMIN by default** (see Session flow above). Set `DEMO_SESSION_USER_ID` to a VIEWER, or remove the fallback, before any shared deployment.
+2. **Any `locks:manage` holder can rename a scope.** `acquireLock` calls `ensureScope`, an upsert whose `update` branch writes caller-supplied `displayName` and `metadata` (`src/repositories/lockScopeRepository.ts:38-57`), and it does so before the conflict check. Viewers hold `locks:manage`.
+3. **`acquireLock` has no ownership dimension.** Any viewer can request a lease on any scope key. Only renew and release are owner-restricted.

@@ -19,3 +19,15 @@ A fuller production suite would exercise transaction-level behavior too: releasi
 This test is guarding against a data leak, not a UI bug. The important behavior is that the service sends the owner filter into the repository query, which means another user's data is not fetched for the viewer in the first place.
 
 A fuller production suite would hit the `/api/locks` route end-to-end with seeded rows for multiple users and assert that admins/operators receive the full set while viewers only receive their own leases and related events.
+
+## `tests/runtime-lock-coordinator-lab.test.mjs` — runtime lab for the coordinator
+
+This `node:test` file comes from the `astraupskill/` course. It loads the real `src/services/lockCoordinatorService.ts`, together with the real permission rules and `ApiError`, through `tests/helpers/load-typescript.mjs`. Prisma and both repositories are recording doubles. It protects five behaviors:
+
+- An owner release runs `release`, `clear`, then `audit:RELEASED`, in that order.
+- A different viewer is denied with 403 and no writes.
+- An expired lease cannot be renewed.
+- A lease that becomes inactive between the outside read and the locked re-read is refused.
+- The stale sweep skips a candidate whose status changed.
+
+It does not run `acquireLock`, real `FOR UPDATE` blocking, rollback, or route validation. The existing Vitest file `tests/unit/lockCoordinatorService.test.ts` remains the place for mock-based unit checks.
